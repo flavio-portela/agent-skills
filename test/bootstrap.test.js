@@ -118,5 +118,41 @@ test(
     assert.equal(readlinkSync(alphaLink), path.join(managedRepo, 'skills', 'engineering', 'alpha'), 'symlink points into the managed checkout');
     assert.ok(existsSync(path.join(target, '.claude', 'skills', 'gamma')), 'gamma installed under .claude/skills');
     assert.match(installRun.stdout, /Installed 4 skill entries/);
+
+    // A plain `agent-skills install` refreshes the managed checkout first:
+    // a skill committed upstream after the bootstrap is picked up.
+    const commitUpstream = (name) => {
+      const d = path.join(fixtureRepo, 'skills', 'engineering', name);
+      mkdirSync(d, { recursive: true });
+      writeFileSync(path.join(d, 'SKILL.md'), `---\nname: ${name}\ndescription: fixture skill ${name}\n---\n`);
+      execFileSync('git', ['add', '-A'], { cwd: fixtureRepo });
+      execFileSync('git', ['-c', 'user.email=fixture@test', '-c', 'user.name=fixture', 'commit', '-m', `add ${name}`], { cwd: fixtureRepo });
+    };
+
+    commitUpstream('delta');
+    const targetRefresh = path.join(tmpRoot, 'target-refresh');
+    mkdirSync(targetRefresh, { recursive: true });
+    const refreshRun = spawnSync(
+      'agent-skills',
+      ['install', '--all', '--symlink', '--harness', 'agents', '--dir', targetRefresh],
+      { env: childEnv(), encoding: 'utf8', timeout: 60000 },
+    );
+    assert.equal(refreshRun.status, 0, `refreshing install through the shim\nstdout:\n${refreshRun.stdout}\nstderr:\n${refreshRun.stderr}`);
+    assert.ok(lstatSync(path.join(targetRefresh, '.agents', 'skills', 'delta')).isSymbolicLink(), 'delta installed after an upstream commit');
+    assert.equal(readlinkSync(path.join(targetRefresh, '.agents', 'skills', 'delta')), path.join(managedRepo, 'skills', 'engineering', 'delta'), 'delta symlink points into the refreshed managed checkout');
+
+    // --no-update skips the refresh and installs from the existing checkout.
+    commitUpstream('epsilon');
+    const targetNoUpdate = path.join(tmpRoot, 'target-no-update');
+    mkdirSync(targetNoUpdate, { recursive: true });
+    const noUpdateRun = spawnSync(
+      'agent-skills',
+      ['install', '--all', '--symlink', '--harness', 'agents', '--dir', targetNoUpdate, '--no-update'],
+      { env: childEnv(), encoding: 'utf8', timeout: 60000 },
+    );
+    assert.equal(noUpdateRun.status, 0, `--no-update install through the shim\nstdout:\n${noUpdateRun.stdout}\nstderr:\n${noUpdateRun.stderr}`);
+    assert.ok(existsSync(path.join(targetNoUpdate, '.agents', 'skills', 'delta')), 'delta installed from the existing checkout');
+    assert.ok(!existsSync(path.join(targetNoUpdate, '.agents', 'skills', 'epsilon')), 'epsilon not installed with --no-update');
+    assert.ok(!existsSync(path.join(managedRepo, 'skills', 'engineering', 'epsilon', 'SKILL.md')), '--no-update did not pull epsilon into the managed checkout');
   },
 );

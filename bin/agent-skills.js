@@ -3,6 +3,8 @@
 // harness's skill directories. The TTY layer (flags plus prompts) only
 // produces a plan object; all install behaviour lives in lib/install.js.
 
+import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
@@ -40,6 +42,7 @@ Flags:
   --harness <dir>     agents | claude | both (default: both)
   --dir <path>        Base directory to install into (default: current directory)
   --force             Replace existing entries at the target paths
+  --no-update         Skip refreshing the managed checkout before installing
 
 A fully flagged run (skills, mode, and harness given) is non-interactive.
 Any decision not given as a flag is asked for interactively.
@@ -48,7 +51,7 @@ Any decision not given as a flag is asked for interactively.
 class UsageError extends Error {}
 
 function parseFlags(argv) {
-  const flags = { skills: undefined, mode: undefined, harness: undefined, dir: undefined, force: false };
+  const flags = { skills: undefined, mode: undefined, harness: undefined, dir: undefined, force: false, noUpdate: false };
   const needValue = (name, value) => {
     if (value === undefined || value === '') throw new UsageError(`Missing value for ${name}`);
     return value;
@@ -82,6 +85,8 @@ function parseFlags(argv) {
       flags.dir = path.resolve(needValue('--dir', argv[++i]));
     } else if (arg === '--force') {
       flags.force = true;
+    } else if (arg === '--no-update') {
+      flags.noUpdate = true;
     } else if (arg === '--help' || arg === '-h') {
       process.stdout.write(HELP);
       process.exit(0);
@@ -90,6 +95,53 @@ function parseFlags(argv) {
     }
   }
   return flags;
+}
+
+// Refresh the managed checkout before installing, so the install below
+// discovers the latest skills. A failed refresh warns and installs from
+// the existing checkout instead of failing the install. When a refresh
+// moves HEAD and changes package-lock.json, production dependencies are
+// reinstalled from the lockfile, since the CLI code itself may have changed.
+function git(sourceDir, args) {
+  return execFileSync('git', ['-C', sourceDir, ...args], { encoding: 'utf8' }).trim();
+}
+
+function refreshCheckout(sourceDir) {
+  if (!existsSync(path.join(sourceDir, '.git'))) return;
+  let before;
+  try {
+    before = git(sourceDir, ['rev-parse', 'HEAD']);
+  } catch {
+    process.stderr.write(`agent-skills: warning: could not read the managed checkout at ${sourceDir}; installing from the existing checkout.\n`);
+    return;
+  }
+  try {
+    git(sourceDir, ['pull', '--ff-only']);
+  } catch (err) {
+    const detail = (err.stderr || err.message || 'git pull failed').trim().replace(/\s+/g, ' ');
+    process.stderr.write(`agent-skills: warning: could not refresh the managed checkout at ${sourceDir} (${detail}); installing from the existing checkout.\n`);
+    return;
+  }
+  let after;
+  try {
+    after = git(sourceDir, ['rev-parse', 'HEAD']);
+  } catch {
+    return;
+  }
+  if (after === before) return;
+  process.stdout.write(`agent-skills: Updated managed checkout at ${sourceDir} (${before.slice(0, 7)} -> ${after.slice(0, 7)}).\n`);
+  let lockfileChanged = false;
+  try {
+    lockfileChanged = git(sourceDir, ['diff', '--name-only', before, after, '--', 'package-lock.json']).length > 0;
+  } catch {
+    return;
+  }
+  if (!lockfileChanged) return;
+  try {
+    execFileSync('npm', ['ci', '--omit=dev', '--no-audit', '--no-fund'], { cwd: sourceDir, encoding: 'utf8' });
+  } catch {
+    process.stderr.write(`agent-skills: warning: dependencies could not be refreshed after updating ${sourceDir}; installing with the existing dependencies.\n`);
+  }
 }
 
 async function askSkillSelection(skills) {
@@ -142,7 +194,7 @@ async function runInstall(flags) {
         {
           name: 'symlink',
           value: 'symlink',
-          description: 'Live-linked to the managed checkout. Re-running the one-liner updates installed skills.',
+          description: 'Live-linked to the managed checkout. Every install refreshes the checkout first.',
         },
         {
           name: 'copy',
@@ -261,6 +313,8 @@ async function main() {
     );
     process.exit(1);
   }
+
+  if (!flags.noUpdate) refreshCheckout(SOURCE_DIR);
 
   try {
     await runInstall(flags);

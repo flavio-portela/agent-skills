@@ -7,8 +7,9 @@
 # One-liner:
 #   curl -fsSL https://raw.githubusercontent.com/flavio-portela/agent-skills/main/install.sh | sh
 #
-# Re-running the one-liner refreshes the tool and the managed checkout,
-# which is the update path for symlinked installs.
+# Re-running the one-liner refreshes the tool and the managed checkout.
+# The `agent-skills install` command also refreshes the managed checkout
+# before installing (unless --no-update is given).
 #
 # Environment overrides:
 #   AGENT_SKILLS_REPO   Git URL of the repo to install from.

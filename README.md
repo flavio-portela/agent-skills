@@ -44,8 +44,9 @@ agent-skills install --all --symlink --harness both --dir ~/my-project
 | `--harness agents\|claude\|both` | Which harness skill directories receive the skills (default: both) |
 | `--dir <path>` | Base directory to install into (default: current directory) |
 | `--force` | Replace existing entries at the target paths |
+| `--no-update` | Skip refreshing the managed checkout before installing (installs from the existing checkout) |
 
-Symlinked installs stay live-linked to the managed checkout: re-running the one-liner refreshes the checkout and the tool, which is the update path for symlinked installs. Copy mode is self-contained and does not update on its own. Existing entries (hand-written or previously installed) are skipped and reported, never overwritten; `--force` replaces them deliberately.
+Every `agent-skills install` first refreshes the managed checkout with `git pull --ff-only` (unless `--no-update` is given), so symlinked installs stay current. If the refresh fails, the installer warns and installs from the existing checkout rather than failing. When a refresh changes `package-lock.json`, it also reinstalls production dependencies from the lockfile. Re-running the one-liner still refreshes the checkout and the tool, but it is no longer the only update path. Copy mode is self-contained and does not update on its own. Existing entries (hand-written or previously installed) are skipped and reported, never overwritten; `--force` replaces them deliberately.
 
 Skills reference each other by name (the router maps every user-invoked skill), so the full skill set is the supported configuration. Installing a subset works, but any skill a flow references must be present for that flow to work.
 
